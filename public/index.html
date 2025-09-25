@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Crypto Monitor (demo)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Inter, Arial; margin: 20px; }
+    .flex { display:flex; gap:10px; align-items:center; }
+    input,select,button { padding:8px; font-size:14px; }
+    #prices { margin-top:12px; }
+    .row { padding:8px; border-bottom:1px solid #eee; }
+    .alert { color: #a00; font-weight:600; }
+  </style>
+</head>
+<body>
+  <h1>Crypto Monitor (demo)</h1>
+
+  <div>
+    <label>Coin ID (CoinGecko id e.g. bitcoin, ethereum):</label>
+    <input id="coinInput" placeholder="bitcoin,ethereum" style="width:250px" />
+    <label>VS currency:</label>
+    <input id="vsInput" value="usd" style="width:90px" />
+    <button id="subscribeBtn">Subscribe</button>
+  </div>
+
+  <div style="margin-top:12px;">
+    <h3>Live prices</h3>
+    <div id="prices"></div>
+  </div>
+
+  <div style="margin-top:12px;">
+    <h3>Set alert</h3>
+    <div class="flex">
+      <input id="alertCoin" placeholder="bitcoin" />
+      <input id="alertVs" value="usd" style="width:80px" />
+      <select id="condition">
+        <option value="above">Above</option>
+        <option value="below">Below</option>
+      </select>
+      <input id="alertValue" placeholder="value (number)" type="number" />
+      <button id="setAlertBtn">Set Alert</button>
+    </div>
+    <div id="alertsList"></div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const pricesDiv = document.getElementById('prices');
+    const alertsList = document.getElementById('alertsList');
+
+    let subscribed = new Map(); 
+
+    document.getElementById('subscribeBtn').onclick = () => {
+      const coins = document.getElementById('coinInput').value.split(',').map(s=>s.trim()).filter(Boolean);
+      const vs = document.getElementById('vsInput').value.trim().toLowerCase() || 'usd';
+      if (coins.length === 0) return alert('enter coin ids like bitcoin,ethereum');
+      for (const c of coins) subscribed.set(c, vs);
+      socket.emit('subscribe', { coins, vs });
+    };
+
+    socket.on('bulkPrices', (arr) => {
+      for (const p of arr) showPrice(p);
+    });
+
+    socket.on('priceUpdate', (p) => {
+      showPrice(p);
+    });
+
+    socket.on('alertSet', (al) => {
+      const el = document.createElement('div');
+      el.className = 'row';
+      el.innerText = `Alert set: ${al.coin} ${al.condition} ${al.value} ${al.vs} (id ${al.id})`;
+      alertsList.prepend(el);
+    });
+
+    socket.on('alert', (a) => {
+      const el = document.createElement('div');
+      el.className = 'row alert';
+      el.innerText = `ALERT! ${a.coin} ${a.condition} ${a.value} ${a.vs} — current ${a.price}`;
+      alertsList.prepend(el);
+  
+      if (Notification && Notification.permission === 'granted') {
+        new Notification('Crypto Alert', { body: `${a.coin} ${a.condition} ${a.value} ${a.vs} — current ${a.price}` });
+      }
+    });
+
+    socket.on('errorMsg', (m) => alert(m));
+
+    function showPrice(p) {
+      const key = `${p.coin}:${p.vs}`;
+      let row = document.querySelector(`[data-key="${key}"]`);
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'row';
+        row.setAttribute('data-key', key);
+        pricesDiv.prepend(row);
+      }
+      const dt = new Date(p.ts).toLocaleTimeString();
+      row.innerHTML = `<strong>${p.coin.toUpperCase()}</strong> ${p.price} ${p.vs.toUpperCase()} &nbsp; (${p.change ? p.change.toFixed(2)+'% 24h':''}) <small>${dt}</small>`;
+    }
+
+    document.getElementById('setAlertBtn').onclick = () => {
+      const coin = document.getElementById('alertCoin').value.trim();
+      const vs = document.getElementById('alertVs').value.trim() || 'usd';
+      const condition = document.getElementById('condition').value;
+      const value = parseFloat(document.getElementById('alertValue').value);
+      if (!coin || !value) return alert('enter coin and numeric value');
+      socket.emit('setAlert', { coin, vs, condition, value });
+    };
+
+  
+    if (Notification && Notification.permission !== 'granted') Notification.requestPermission();
+  </script>
+</body>
+</html>
